@@ -40,8 +40,9 @@ While Elasticsearch offers native `_reindex` and snapshots, **a client-side stre
 * **True Stream Pipeline with Backpressure:** Powered by Node.js `stream.Readable`, `stream.Writable`, and `pipeline()`—never accumulates unbounded buffers in memory.
 * **Modern Elasticsearch & OpenSearch Support:** Compatible with Elasticsearch 7.x, 8.x, 9.x, and OpenSearch 1.x / 2.x.
 * **Cursor-Based Traversal:** Supports **Scroll** (with automatic `clearScroll` cleanup on completion/error) and **`search_after`**.
-* **Dual Output Modes:** Stream directly to another Elasticsearch/OpenSearch cluster, to local NDJSON files, or both simultaneously.
-* **Automatic Gzip Compression:** Just name your file `.ndjson.gz` or `.jsonl.gz`.
+* **Dual Output Modes:** Stream directly to another Elasticsearch/OpenSearch cluster, to local NDJSON or CSV files, or both simultaneously.
+* **Tabular CSV Export:** Export directly to `.csv` or `.csv.gz` with dot-notation flattening (`user.address.city`), custom array separators, and automatic column deduction or custom field mapping.
+* **Automatic Gzip Compression:** Just name your file `.ndjson.gz`, `.jsonl.gz`, or `.csv.gz`.
 * **Mapping Sync & Sanitizer:** Automatically copies source index mappings and custom analyzers while unwrapping legacy `_type` constructs.
 * **Dual Interface:** Use as a global/npx CLI command or import as a Node.js programmatic module.
 
@@ -100,11 +101,19 @@ node index.js
 ### 2. Using CLI Flags (Quick Transfer)
 
 ```bash
-# Dump index to a compressed file
+# Dump index to a compressed NDJSON file
 npx elasticsearch-document-transfer \
   --source-node http://localhost:9200 \
   --source-index users \
   --target-file ./users_backup.ndjson.gz
+
+# Export index directly to CSV with specific columns
+npx elasticsearch-document-transfer \
+  --source-node http://localhost:9200 \
+  --source-index users \
+  --target-file ./users.csv \
+  --csv-fields "_id,name,email,address.city,roles" \
+  --csv-array-separator " | "
 
 # Transfer from one cluster to another
 npx elasticsearch-document-transfer \

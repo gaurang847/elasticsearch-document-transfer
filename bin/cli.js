@@ -31,11 +31,37 @@ function mergeCliOverrides(baseConfig, cliFlags) {
     if (cliFlags.targetIndex) merged.target.elasticsearch.index = cliFlags.targetIndex;
   }
 
-  if (cliFlags.targetFile) {
+  if (cliFlags.targetFile || cliFlags.format || cliFlags.csvFields) {
     merged.target = merged.target || {};
     merged.target.file = merged.target.file || {};
     merged.target.file.enabled = true;
-    merged.target.file.filePath = cliFlags.targetFile;
+    if (cliFlags.targetFile) {
+      merged.target.file.filePath = cliFlags.targetFile;
+      if (!cliFlags.format && (cliFlags.targetFile.endsWith('.csv') || cliFlags.targetFile.endsWith('.csv.gz'))) {
+        merged.target.file.format = 'csv';
+      }
+    }
+    if (cliFlags.format) {
+      merged.target.file.format = cliFlags.format;
+    } else if (cliFlags.csvFields) {
+      merged.target.file.format = 'csv';
+    }
+    if (cliFlags.csvFields) {
+      merged.target.file.fields = cliFlags.csvFields.split(',').map(s => s.trim());
+    }
+    if (cliFlags.csvArraySeparator !== undefined) {
+      merged.target.file.arraySeparator = cliFlags.csvArraySeparator;
+    }
+    if (cliFlags.csvDelimiter !== undefined) {
+      merged.target.file.delimiter = cliFlags.csvDelimiter;
+    }
+  }
+
+  // If running via CLI flags with a target file and no target node, ensure elasticsearch target is not enabled
+  if (cliFlags.targetFile && !cliFlags.targetNode && !cliFlags.targetIndex && !cliFlags.config) {
+    if (merged.target && merged.target.elasticsearch) {
+      merged.target.elasticsearch.enabled = false;
+    }
   }
 
   if (cliFlags.silent) {
@@ -49,7 +75,7 @@ const program = new Command();
 
 program
   .name('elasticsearch-document-transfer')
-  .description('Stream documents between Elasticsearch/OpenSearch clusters or backup to NDJSON files')
+  .description('Stream documents between Elasticsearch/OpenSearch clusters or export to NDJSON / CSV files')
   .version(pkg.version, '-v, --version', 'Output the current version');
 
 // Register modular options
@@ -64,11 +90,18 @@ for (const opt of cliOptions) {
 program.action(async options => {
   let config = {};
 
-  try {
-    config = await loadConfigFile(options.config);
-  } catch (err) {
-    // If no config file found but CLI flags provide required source info, continue
-    if (!options.sourceIndex) {
+  if (options.config) {
+    try {
+      config = await loadConfigFile(options.config);
+    } catch (err) {
+      console.error(`Error: ${err.message}`);
+      process.exit(1);
+    }
+  } else if (!options.sourceIndex) {
+    // If no --config and no CLI flags provided, look for default config.json or config.js
+    try {
+      config = await loadConfigFile();
+    } catch (err) {
       console.error(`Error: ${err.message}`);
       process.exit(1);
     }
@@ -88,4 +121,10 @@ program.action(async options => {
   }
 });
 
-program.parse(process.argv);
+if (require.main === module) {
+  program.parse(process.argv);
+}
+
+module.exports = {
+  mergeCliOverrides,
+};

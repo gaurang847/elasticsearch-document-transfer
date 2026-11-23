@@ -3,6 +3,7 @@ const { MultiWritableStream } = require('./lib/streams/MultiWritableStream');
 const { ElasticsearchSourceStream } = require('./lib/streams/ElasticsearchSourceStream');
 const { ElasticsearchTargetStream } = require('./lib/streams/ElasticsearchTargetStream');
 const { FileTargetStream } = require('./lib/streams/FileTargetStream');
+const { CsvTargetStream } = require('./lib/streams/CsvTargetStream');
 const { DocumentTransformStream } = require('./lib/streams/DocumentTransformStream');
 const { createPipeline } = require('./lib/pipeline/pipelineFactory');
 const { createClient, pingClient } = require('./lib/client/clientFactory');
@@ -38,6 +39,7 @@ module.exports = {
   ElasticsearchSourceStream,
   ElasticsearchTargetStream,
   FileTargetStream,
+  CsvTargetStream,
   DocumentTransformStream,
   MultiWritableStream,
 };

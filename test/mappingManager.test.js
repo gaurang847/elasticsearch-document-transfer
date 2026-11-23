@@ -1,6 +1,6 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const { sanitizeMapping, extractAnalysisSettings } = require('../lib/mapping/mappingManager');
+const { sanitizeMapping, extractAnalysisSettings, extractFieldPathsFromMapping } = require('../lib/mapping/mappingManager');
 
 describe('MappingManager', () => {
   test('unwraps legacy ES 5/6 typed mapping and strips deprecated fields', () => {
@@ -52,5 +52,39 @@ describe('MappingManager', () => {
     const extracted = extractAnalysisSettings(rawSettings, 'my_index');
     assert.ok(extracted.analysis);
     assert.ok(extracted.analysis.analyzer.custom_autocomplete);
+  });
+
+  test('extracts dot-notation field paths from nested mappings', () => {
+    const rawMapping = {
+      products: {
+        mappings: {
+          properties: {
+            title: { type: 'text' },
+            price: { type: 'double' },
+            seller: {
+              properties: {
+                name: { type: 'keyword' },
+                location: {
+                  properties: {
+                    city: { type: 'keyword' },
+                    country: { type: 'keyword' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
+
+    const fields = extractFieldPathsFromMapping(rawMapping, 'products');
+    assert.deepEqual(fields, [
+      '_id',
+      'title',
+      'price',
+      'seller.name',
+      'seller.location.city',
+      'seller.location.country',
+    ]);
   });
 });

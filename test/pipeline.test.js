@@ -8,7 +8,9 @@ const { ElasticsearchSourceStream } = require('../lib/streams/ElasticsearchSourc
 const { DocumentTransformStream } = require('../lib/streams/DocumentTransformStream');
 const { ElasticsearchTargetStream } = require('../lib/streams/ElasticsearchTargetStream');
 const { FileTargetStream } = require('../lib/streams/FileTargetStream');
+const { CsvTargetStream } = require('../lib/streams/CsvTargetStream');
 const { MultiWritableStream } = require('../lib/streams/MultiWritableStream');
+const { createPipeline } = require('../lib/pipeline/pipelineFactory');
 
 const TMP_DIR = path.join(__dirname, 'tmp_pipeline');
 
@@ -116,5 +118,62 @@ describe('Full Pipeline Integration', () => {
     const content = await readFile(filePath, 'utf-8');
     const lines = content.trim().split('\n');
     assert.equal(lines.length, 20); // 10 action lines + 10 source lines
+  });
+
+  test('createPipeline instantiates CsvTargetStream and streams CSV output', async () => {
+    const csvPath = path.join(TMP_DIR, 'pipeline_output.csv');
+    const mockSourceClient = {
+      async search() {
+        return {
+          _scroll_id: 'scroll-token',
+          hits: {
+            total: { value: 2 },
+            hits: [
+              { _id: '1', _index: 'src', _source: { name: 'Alpha', tags: ['a', 'b'] } },
+              { _id: '2', _index: 'src', _source: { name: 'Beta', tags: ['c', 'd'] } },
+            ],
+          },
+        };
+      },
+      async scroll() {
+        return { _scroll_id: 'scroll-token', hits: { total: { value: 2 }, hits: [] } };
+      },
+      async clearScroll() {
+        return { acknowledged: true };
+      },
+    };
+
+    const config = {
+      source: {
+        node: 'http://localhost:9200',
+        index: 'src',
+        query: { match_all: {} },
+        batchSize: 500,
+        cursorMode: 'scroll',
+        scrollTime: '2m',
+      },
+      target: {
+        elasticsearch: { enabled: false },
+        file: {
+          enabled: true,
+          filePath: csvPath,
+          format: 'csv',
+          fields: ['_id', 'name', 'tags'],
+          arraySeparator: ' | ',
+        },
+      },
+      transform: {},
+    };
+
+    const components = createPipeline({ config, sourceClient: mockSourceClient });
+    assert.ok(components.fileTargetStream instanceof CsvTargetStream);
+
+    await pipeline(components.sourceStream, components.transformStream, components.compositeTarget);
+
+    const content = await readFile(csvPath, 'utf-8');
+    const lines = content.trim().split('\n');
+    assert.equal(lines[0], '_id,name,tags');
+    assert.equal(lines[1], '1,Alpha,"a | b"');
+    assert.equal(lines[2], '2,Beta,"c | d"');
   });
 });
