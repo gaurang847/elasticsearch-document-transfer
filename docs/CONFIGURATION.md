@@ -8,7 +8,7 @@ This document provides a complete guide for all configuration options supported 
 * [Source Options (`source`)](#source-options)
 * [Target Elasticsearch Options (`target.elasticsearch`)](#target-elasticsearch-options)
 * [Target File Options (`target.file`)](#target-file-options)
-  * [File Formats Explained (`bulk` vs `source` vs `document`)](#file-formats-explained)
+  * [File Formats Explained (`bulk` vs `source` vs `document` vs `csv`)](#file-formats-explained)
 * [Transform Hooks (`transform`)](#transform-hooks)
 * [Rules of Thumb: Performance Tuning](#rules-of-thumb-performance-tuning)
 
@@ -41,7 +41,7 @@ Configures the source Elasticsearch or OpenSearch cluster from which documents a
 | `batchSize` | `number` | `500` | Number of documents returned per scroll/search request. See [Rules of Thumb](#rules-of-thumb-performance-tuning). |
 | `cursorMode` | `'scroll' \| 'search_after'` | `'scroll'` | Cursor pagination strategy. See [Rules of Thumb](#rules-of-thumb-performance-tuning). |
 | `scrollTime` | `string` | `'2m'` | Keep-alive timeout for the scroll context on the cluster. The context is automatically freed via `clearScroll` on completion. |
-| `sort` | `array` | `['_doc']` / `['_shard_doc']` | Custom sort order for document extraction. |
+| `sort` | `array` | `['_doc']` | Custom sort order for document extraction. |
 | `sourceFields` | `string[]` | `undefined` | Specific fields to include from `_source`. Omit to extract all fields. |
 | `auth.apiKey` | `string` | `undefined` | Elastic API Key authentication token. |
 | `auth.username` / `auth.password` | `string` | `undefined` | Basic authentication credentials. |
@@ -103,10 +103,14 @@ Configures streaming documents directly to a local file.
 | Parameter | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | `boolean` | `true` (if `filePath` given) | Set to `true` to enable streaming documents to disk. |
-| `filePath` | `string` | `'output/data.ndjson'` | Output file path. If the path ends in `.gz`, gzip compression is automatically applied on the fly. |
+| `filePath` | `string` | `'output/data.ndjson'` | Output file path. If the path ends in `.gz`, gzip compression is automatically applied on the fly. If ending in `.csv` or `.csv.gz`, format defaults to `'csv'`. |
 | `dirPath` | `string` | `undefined` | Optional directory prefix. Directories are created recursively if they do not exist. |
-| `format` | `'bulk' \| 'source' \| 'document'` | `'bulk'` | Output document structure per line. |
+| `format` | `'bulk' \| 'source' \| 'document' \| 'csv'` | `'bulk'` (or `'csv'` if `.csv`) | Output document structure per line. |
 | `gzip` | `boolean` | auto | Explicitly toggle gzip compression (defaults to `true` if filename ends with `.gz`). |
+| `fields` | `string[] \| Record<string, string>` | auto-deduced | Array of dot-notation field paths (e.g. `['_id', 'title', 'user.name']`) or header-to-path renaming map (`{ 'ID': '_id', 'Name': 'user.name' }`). If omitted, columns are auto-deduced from the index mapping or documents. |
+| `arraySeparator` | `string` | `','` | Separator character used to join elements of array fields into a single quoted cell. |
+| `delimiter` | `string` | `','` | CSV column delimiter character. |
+| `includeHeaders` | `boolean` | `true` | Whether to write the CSV column header row at the start of the file. |
 
 ---
 
@@ -142,6 +146,20 @@ Outputs one complete JSON object per line containing the document ID, index name
 {"_index":"target_test_index","_id":"item-2","_source":{"id":"item-2","title":"Product #2","price":3.0}}
 ```
 * **Best used for:** Long-term archival, auditing, or debugging where you want the original `_id` and `_index` preserved within each JSON line, but don't need the alternating `_bulk` action commands.
+
+#### 4. `'csv'` (RFC 4180 Tabular CSV)
+Outputs tabular CSV format with optional automatic column header discovery, dot-notation nested object flattening, and array handling.
+```csv
+_id,title,price,author.name,tags
+item-1,Product #1,1.5,Alice,"sale,electronics"
+item-2,Product #2,3.0,Bob,"new"
+```
+* **Dot-notation Flattening:** Nested objects (e.g. `{ author: { name: "Alice" } }`) are automatically flattened to `author.name`.
+* **Field Mapping & Selection:** Specify explicit columns or rename headers via `fields: ['_id', 'title', 'author.name']` or `fields: { 'ID': '_id', 'Book Title': 'title' }`.
+* **Automatic Header Deduction:** If `fields` is not provided, columns are automatically deduced from the source Elasticsearch index mapping. If the index mapping is unavailable, columns are dynamically discovered from the streamed documents.
+* **Array Handling:** Array fields are joined with `arraySeparator` (default `','`) and automatically enclosed in quotes according to RFC 4180 rules.
+* **Compression:** Works seamlessly with gzip when saving to `.csv.gz`.
+* **Best used for:** Data analysts, business intelligence tools, importing into relational databases, Google Sheets, Microsoft Excel, or Pandas.
 
 ---
 
@@ -188,5 +206,5 @@ module.exports = {
   * Automatically sorts by `_doc` for the fastest extraction speed.
   * Our engine automatically calls `clearScroll` on completion to prevent memory leaks on your cluster.
 * **`search_after`:**
-  * Uses stateless pagination sorted by `_shard_doc`.
+  * Uses stateless pagination sorted by `_doc` by default (custom `sort` supported).
   * Best used when cluster administrators restrict long-running scroll contexts on heavily loaded production clusters.

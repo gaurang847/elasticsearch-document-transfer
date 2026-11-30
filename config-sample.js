@@ -51,13 +51,18 @@ module.exports = {
       // auth: { username: 'elastic', password: 'changeme' }
     },
 
-    // 2. File Target (NDJSON / JSONL backup)
+    // 2. File Target (NDJSON or CSV export)
     file: {
       enabled: false,
       // File path (adding .gz will automatically compress with gzip)
-      filePath: 'output/backup.ndjson.gz',
-      // Format: 'bulk' (Elasticsearch bulk format), 'source', or 'document'
-      format: 'bulk',
+      filePath: 'output/backup.csv.gz',
+      // Format: 'csv', 'bulk' (Elasticsearch bulk format), 'source', or 'document'
+      format: 'csv',
+      // Optional explicit field paths or header mapping (if omitted, auto-deduced from index mapping / docs):
+      // fields: ['_id', 'title', 'user.name', 'tags'],
+      // fields: { 'ID': '_id', 'Title': 'title', 'Author': 'user.name' },
+      // Optional separator for serializing array elements (default: ','):
+      // arraySeparator: ',',
     },
   },
 

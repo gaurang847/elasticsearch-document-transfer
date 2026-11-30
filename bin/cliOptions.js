@@ -14,6 +14,10 @@
  * @property {string} [targetNode] - Target cluster URL
  * @property {string} [targetIndex] - Target index name
  * @property {string} [targetFile] - Output file path
+ * @property {'bulk'|'source'|'document'|'csv'} [format] - File format
+ * @property {string} [csvFields] - Comma-separated list of fields for CSV export
+ * @property {string} [csvArraySeparator] - Separator for array fields in CSV
+ * @property {string} [csvDelimiter] - Delimiter for CSV columns
  * @property {'scroll'|'search_after'} [cursorMode] - Traversal cursor mode
  * @property {number} [batchSize] - Batch size
  * @property {boolean} [silent] - Suppress terminal output
@@ -46,7 +50,23 @@ const cliOptions = [
   },
   {
     flags: '--target-file <path>',
-    description: 'Output file path (NDJSON format; .gz extension enables gzip)',
+    description: 'Output file path (NDJSON or CSV format; .gz extension enables gzip)',
+  },
+  {
+    flags: '--format <format>',
+    description: 'Output file format: "bulk", "source", "document", or "csv"',
+  },
+  {
+    flags: '--csv-fields <fields>',
+    description: 'Comma-separated field paths for CSV export (e.g. "_id,title,user.name")',
+  },
+  {
+    flags: '--csv-array-separator <sep>',
+    description: 'Separator character for serializing array elements in CSV (default: ",")',
+  },
+  {
+    flags: '--csv-delimiter <delim>',
+    description: 'Delimiter character for CSV columns (default: ",")',
   },
   {
     flags: '--cursor-mode <mode>',

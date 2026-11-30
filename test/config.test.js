@@ -2,6 +2,7 @@ const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { normalizeConfig, loadConfigFile } = require('../lib/config');
+const { mergeCliOverrides } = require('../bin/cli');
 
 describe('Config Normalizer', () => {
   test('normalizes modern config correctly', () => {
@@ -78,5 +79,108 @@ describe('Config Normalizer', () => {
       () => loadConfigFile('/non/existent/path/config.json'),
       /Configuration file not found/
     );
+  });
+
+  test('normalizes CSV target configuration when format or .csv extension is specified', () => {
+    const raw = {
+      source: { node: 'http://localhost:9200', index: 'idx' },
+      target: {
+        file: {
+          filePath: 'out/data.csv',
+          fields: ['_id', 'title', 'user.name'],
+          arraySeparator: ' | ',
+        },
+      },
+    };
+
+    const cfg = normalizeConfig(raw);
+    assert.equal(cfg.target.file.enabled, true);
+    assert.equal(cfg.target.file.format, 'csv');
+    assert.deepEqual(cfg.target.file.fields, ['_id', 'title', 'user.name']);
+    assert.equal(cfg.target.file.arraySeparator, ' | ');
+  });
+
+  test('normalizes target.csv alias', () => {
+    const raw = {
+      source: { node: 'http://localhost:9200', index: 'idx' },
+      target: {
+        csv: {
+          filePath: 'export.csv',
+          fields: { ID: '_id', Title: 'title' },
+        },
+      },
+    };
+
+    const cfg = normalizeConfig(raw);
+    assert.equal(cfg.target.file.enabled, true);
+    assert.equal(cfg.target.file.format, 'csv');
+    assert.deepEqual(cfg.target.file.fields, { ID: '_id', Title: 'title' });
+  });
+
+  test('mergeCliOverrides automatically sets format to csv when targetFile ends in .csv or csvFields is passed', () => {
+    const base = {
+      target: {
+        file: { enabled: true, filePath: 'backup.ndjson', format: 'bulk' },
+        elasticsearch: { enabled: true, index: 'my_idx' },
+      },
+    };
+
+    const flags = {
+      sourceNode: 'http://localhost:9200',
+      sourceIndex: 'source_idx',
+      targetFile: 'output/data.csv',
+      csvFields: '_id,title,author.name',
+      csvArraySeparator: ' | ',
+    };
+
+    const merged = mergeCliOverrides(base, flags);
+    assert.equal(merged.target.file.format, 'csv');
+    assert.deepEqual(merged.target.file.fields, ['_id', 'title', 'author.name']);
+    assert.equal(merged.target.file.arraySeparator, ' | ');
+    // When CLI specifies targetFile without targetNode or config, elasticsearch target is disabled
+    assert.equal(merged.target.elasticsearch.enabled, false);
+
+    const normalized = normalizeConfig(merged);
+    assert.equal(normalized.target.file.format, 'csv');
+  });
+
+  test('mergeCliOverrides applies --csv-delimiter and --csv-array-separator when used with --config alone', () => {
+    const base = {
+      source: { node: 'http://localhost:9200', index: 'idx' },
+      target: {
+        file: { enabled: true, filePath: 'out.csv', format: 'csv' },
+      },
+    };
+
+    const flags = {
+      config: 'csv-config.json',
+      csvDelimiter: ';',
+      csvArraySeparator: ' | ',
+    };
+
+    const merged = mergeCliOverrides(base, flags);
+    assert.equal(merged.target.file.delimiter, ';');
+    assert.equal(merged.target.file.arraySeparator, ' | ');
+    assert.equal(merged.target.file.filePath, 'out.csv');
+    assert.equal(merged.target.file.enabled, true);
+
+    const normalized = normalizeConfig(merged);
+    assert.equal(normalized.target.file.delimiter, ';');
+    assert.equal(normalized.target.file.arraySeparator, ' | ');
+  });
+
+  test('mergeCliOverrides preserves target.csv alias when overriding delimiter', () => {
+    const base = {
+      source: { node: 'http://localhost:9200', index: 'idx' },
+      target: {
+        csv: { filePath: 'alias.csv' },
+      },
+    };
+
+    const merged = mergeCliOverrides(base, { config: 'csv.json', csvDelimiter: ';' });
+    const normalized = normalizeConfig(merged);
+    assert.equal(normalized.target.file.filePath, 'alias.csv');
+    assert.equal(normalized.target.file.format, 'csv');
+    assert.equal(normalized.target.file.delimiter, ';');
   });
 });

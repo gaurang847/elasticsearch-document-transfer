@@ -74,7 +74,7 @@ export interface TargetElasticsearchConfig {
   headers?: Record<string, string>;
 }
 
-export type FileOutputFormat = 'bulk' | 'source' | 'document';
+export type FileOutputFormat = 'bulk' | 'source' | 'document' | 'csv';
 
 export interface TargetFileConfig {
   enabled?: boolean;
@@ -82,11 +82,16 @@ export interface TargetFileConfig {
   dirPath?: string;
   format?: FileOutputFormat;
   gzip?: boolean;
+  fields?: string[] | Record<string, string> | Array<{ header: string; path: string }>;
+  arraySeparator?: string;
+  delimiter?: string;
+  includeHeaders?: boolean;
 }
 
 export interface TargetConfig {
   elasticsearch?: TargetElasticsearchConfig;
   file?: TargetFileConfig;
+  csv?: TargetFileConfig;
 }
 
 export interface TransformedDocument {

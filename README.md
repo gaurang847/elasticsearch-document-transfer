@@ -4,7 +4,7 @@
 
 A modern, high-performance, stream-based data transfer and backup pipeline for **Elasticsearch (7.x, 8.x, 9.x)** and **OpenSearch (1.x, 2.x)**.
 
-Stream documents between clusters, sync indices, or dump/restore data to NDJSON / JSONL files with native Node.js stream backpressure, zero buffer bloat, and automatic cursor cleanup.
+Stream documents between clusters, sync indices, or export data to NDJSON / JSONL / CSV files with native Node.js stream backpressure, zero buffer bloat, and automatic cursor cleanup.
 
 ---
 
@@ -40,8 +40,9 @@ While Elasticsearch offers native `_reindex` and snapshots, **a client-side stre
 * **True Stream Pipeline with Backpressure:** Powered by Node.js `stream.Readable`, `stream.Writable`, and `pipeline()`—never accumulates unbounded buffers in memory.
 * **Modern Elasticsearch & OpenSearch Support:** Compatible with Elasticsearch 7.x, 8.x, 9.x, and OpenSearch 1.x / 2.x.
 * **Cursor-Based Traversal:** Supports **Scroll** (with automatic `clearScroll` cleanup on completion/error) and **`search_after`**.
-* **Dual Output Modes:** Stream directly to another Elasticsearch/OpenSearch cluster, to local NDJSON files, or both simultaneously.
-* **Automatic Gzip Compression:** Just name your file `.ndjson.gz` or `.jsonl.gz`.
+* **Dual Output Modes:** Stream directly to another Elasticsearch/OpenSearch cluster, to local NDJSON or CSV files, or both simultaneously.
+* **Tabular CSV Export:** Export directly to `.csv` or `.csv.gz` with dot-notation flattening (`user.address.city`), custom array separators, and automatic column deduction or custom field mapping.
+* **Automatic Gzip Compression:** Just name your file `.ndjson.gz`, `.jsonl.gz`, or `.csv.gz`.
 * **Mapping Sync & Sanitizer:** Automatically copies source index mappings and custom analyzers while unwrapping legacy `_type` constructs.
 * **Dual Interface:** Use as a global/npx CLI command or import as a Node.js programmatic module.
 
@@ -65,7 +66,7 @@ npx elasticsearch-document-transfer --help
 
 ### 1. Using CLI with a Config File
 
-1. Create a `config.json` in your working directory (see [`config-sample.json`](file:///home/gaurang/projects/elasticsearch-document-transfer/config-sample.json)):
+1. Create a `config.json` in your working directory (see [`config-sample.json`](./config-sample.json)):
 
 ```json
 {
@@ -100,11 +101,26 @@ node index.js
 ### 2. Using CLI Flags (Quick Transfer)
 
 ```bash
-# Dump index to a compressed file
+# Dump index to a compressed NDJSON file
 npx elasticsearch-document-transfer \
   --source-node http://localhost:9200 \
   --source-index users \
   --target-file ./users_backup.ndjson.gz
+
+# Export index directly to CSV with custom columns, separator, and delimiter
+npx elasticsearch-document-transfer \
+  --source-node http://localhost:9200 \
+  --source-index users \
+  --target-file ./users.csv \
+  --csv-fields "_id,name,email,address.city,roles" \
+  --csv-array-separator " | " \
+  --csv-delimiter ";"
+
+# Export index to CSV with auto-deduced columns (from index mapping or documents)
+npx elasticsearch-document-transfer \
+  --source-node http://localhost:9200 \
+  --source-index users \
+  --target-file ./users_auto.csv.gz
 
 # Transfer from one cluster to another
 npx elasticsearch-document-transfer \
@@ -177,11 +193,15 @@ run();
 | `target.elasticsearch.index` | `string` | `source.index` | Target index name |
 | `target.elasticsearch.batchSize` | `number` | `500` | Bulk batch size |
 | `target.elasticsearch.importMapping`| `boolean` | `false` | Sync and sanitize mappings from source |
-| `target.file.enabled` | `boolean` | `false` | Enable streaming to disk |
-| `target.file.filePath` | `string` | `'output/data.ndjson'` | Output file path (`.gz` triggers gzip) |
-| `target.file.format` | `'bulk' \| 'source' \| 'document'` | `'bulk'` | Output file format (`bulk`, `source`, `document`) |
+| `target.file.enabled` | `boolean` | `false` | Enable streaming to disk (can also use `target.csv` alias) |
+| `target.file.filePath` | `string` | `'output/data.ndjson'` | Output file path (`.gz` triggers gzip; `.csv`/`.csv.gz` defaults format to `'csv'`) |
+| `target.file.format` | `'bulk' \| 'source' \| 'document' \| 'csv'` | `'bulk'` (or `'csv'`) | Output file format (`bulk`, `source`, `document`, or `csv`) |
+| `target.file.fields` | `string[] \| object` | auto-deduced | Field paths or `{ Header: path }` map for CSV export |
+| `target.file.arraySeparator` | `string` | `','` | Separator used to join array elements in CSV cells |
+| `target.file.delimiter` | `string` | `','` | CSV column delimiter character |
+| `target.file.includeHeaders` | `boolean` | `true` | Write CSV header row at the top of the file |
 
-> 📖 **Full Configuration Guide:** See [docs/CONFIGURATION.md](file:///home/gaurang/projects/elasticsearch-document-transfer/docs/CONFIGURATION.md) for deep-dive explanations of all parameters and file formats.
+> 📖 **Full Configuration Guide:** See [docs/CONFIGURATION.md](./docs/CONFIGURATION.md) for deep-dive explanations of all parameters and file formats.
 
 ---
 
@@ -199,7 +219,7 @@ run();
   * Automatically applies `_doc` sorting for optimal extraction throughput.
   * Scroll contexts are automatically cleared (`clearScroll`) on completion to avoid memory leaks.
 * **`search_after`:**
-  * Uses stateless pagination sorted by `_shard_doc`.
+  * Uses stateless pagination sorted by `_doc` by default (custom `sort` supported).
   * Recommended when cluster administrators restrict open scroll contexts on busy multi-tenant production clusters.
 
 ---
