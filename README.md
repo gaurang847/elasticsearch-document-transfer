@@ -2,9 +2,9 @@
 [![npm version](https://badge.fury.io/js/elasticsearch-document-transfer.svg)](https://badge.fury.io/js/elasticsearch-document-transfer)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A modern, high-performance, stream-based data transfer and backup pipeline for **Elasticsearch (7.x, 8.x, 9.x)** and **OpenSearch (1.x, 2.x)**.
+A modern, high-performance, stream-based data transfer and export pipeline for **Elasticsearch (7.x, 8.x, 9.x)** and **OpenSearch (1.x, 2.x)**.
 
-Stream documents between clusters, sync indices, or export data to NDJSON / JSONL / CSV files with native Node.js stream backpressure, zero buffer bloat, and automatic cursor cleanup.
+Stream documents from a cluster to any combination of destinations simultaneously—**Elasticsearch**, **OpenSearch**, **CSV**, **NDJSON**, **JSON**, or **custom targets (Postgres, S3, Kafka, etc.)**—with native Node.js stream backpressure, per-target progress tracking, and automatic cursor cleanup.
 
 ---
 
@@ -16,6 +16,7 @@ Stream documents between clusters, sync indices, or export data to NDJSON / JSON
   * [1. CLI with Config File](#1-using-cli-with-a-config-file)
   * [2. CLI with Flags](#2-using-cli-flags-quick-transfer)
   * [3. Programmatic API](#3-programmatic-api)
+  * [4. Custom Targets (Postgres, S3, etc.)](#4-adding-custom-targets)
 * [Configuration Reference](#️-configuration-reference)
 * [Rules of Thumb (Batch Size & Cursor Mode)](#-rules-of-thumb-setting-batchsize-and-cursormode)
 * [Testing](#-testing)
@@ -30,7 +31,7 @@ Elasticsearch indices are immutable when modifying existing field types (e.g. ch
 While Elasticsearch offers native `_reindex` and snapshots, **a client-side stream pipeline is essential when**:
 * **Direct cluster-to-cluster connection is blocked:** Clusters reside in separate VPCs, behind firewalls, or in isolated networks where destination cannot reach source directly.
 * **No cluster admin privileges:** You cannot modify `elasticsearch.yml` to whitelist remote hosts (`reindex.remote.whitelist`) or configure S3 snapshot repositories.
-* **Local development & offline backups:** You need to dump an index to a compressed `.ndjson.gz` file for local testing, CI fixtures, or Docker seeding.
+* **Multi-destination fan-out:** You want to reindex to another cluster while simultaneously generating `.csv`, `.ndjson.gz`, and `.json` exports (or streaming to Postgres/S3) in a single read pass.
 * **Cross-version / OpenSearch migrations:** Moving data between Elasticsearch and OpenSearch, or across major versions where deprecated mapping types (`_type`) cause native reindexing to fail.
 
 ---
@@ -39,12 +40,15 @@ While Elasticsearch offers native `_reindex` and snapshots, **a client-side stre
 
 * **True Stream Pipeline with Backpressure:** Powered by Node.js `stream.Readable`, `stream.Writable`, and `pipeline()`—never accumulates unbounded buffers in memory.
 * **Modern Elasticsearch & OpenSearch Support:** Compatible with Elasticsearch 7.x, 8.x, 9.x, and OpenSearch 1.x / 2.x.
-* **Cursor-Based Traversal:** Supports **Scroll** (with automatic `clearScroll` cleanup on completion/error) and **`search_after`**.
-* **Dual Output Modes:** Stream directly to another Elasticsearch/OpenSearch cluster, to local NDJSON or CSV files, or both simultaneously.
-* **Tabular CSV Export:** Export directly to `.csv` or `.csv.gz` with dot-notation flattening (`user.address.city`), custom array separators, and automatic column deduction or custom field mapping.
-* **Automatic Gzip Compression:** Just name your file `.ndjson.gz`, `.jsonl.gz`, or `.csv.gz`.
+* **Multi-Target Fan-Out (`targets` array):** Stream to multiple clusters, files, and custom destinations at once with synchronized backpressure and per-target summaries.
+* **Cursor-Based Traversal:** Supports **Scroll** (with automatic `clearScroll` cleanup) and **`search_after`**.
+* **Tabular CSV, NDJSON & JSON Exports:**
+  * **CSV (`csv`):** Dot-notation flattening (`user.address.city`), custom array separators, custom delimiters, and automatic column deduction or custom field mapping.
+  * **NDJSON (`ndjson`):** `'bulk'` (for `_bulk` restore), `'source'` (clean JSONL), or `'document'` (`_index`, `_id`, `_source`).
+  * **JSON (`json`):** Valid streaming JSON array (`[...]`) with optional pretty-printing.
+* **Automatic Gzip Compression:** Just name any file target `.csv.gz`, `.ndjson.gz`, or `.json.gz`.
+* **Custom Targets:** Write inline async hooks (`init`, `write` / `writeBatch`, `close`) or pass any Node `Writable` stream directly in `targets`.
 * **Mapping Sync & Sanitizer:** Automatically copies source index mappings and custom analyzers while unwrapping legacy `_type` constructs.
-* **Dual Interface:** Use as a global/npx CLI command or import as a Node.js programmatic module.
 
 ---
 
@@ -75,18 +79,27 @@ npx elasticsearch-document-transfer --help
     "index": "my_source_index",
     "batchSize": 500
   },
-  "target": {
-    "elasticsearch": {
-      "enabled": true,
+  "targets": [
+    {
+      "type": "elasticsearch",
       "node": "http://localhost:9200",
       "index": "my_target_index",
       "importMapping": true
     },
-    "file": {
-      "enabled": true,
-      "filePath": "output/backup.ndjson.gz"
+    {
+      "type": "ndjson",
+      "filePath": "output/backup.ndjson.gz",
+      "format": "bulk"
+    },
+    {
+      "type": "csv",
+      "filePath": "output/report.csv"
+    },
+    {
+      "type": "json",
+      "filePath": "output/data.json"
     }
-  }
+  ]
 }
 ```
 
@@ -101,34 +114,30 @@ node index.js
 ### 2. Using CLI Flags (Quick Transfer)
 
 ```bash
-# Dump index to a compressed NDJSON file
-npx elasticsearch-document-transfer \
-  --source-node http://localhost:9200 \
-  --source-index users \
-  --target-file ./users_backup.ndjson.gz
-
-# Export index directly to CSV with custom columns, separator, and delimiter
+# Export simultaneously to CSV, compressed NDJSON, and JSON in one pass
 npx elasticsearch-document-transfer \
   --source-node http://localhost:9200 \
   --source-index users \
   --target-file ./users.csv \
+  --target-file ./users_backup.ndjson.gz \
+  --target-file ./users.json \
   --csv-fields "_id,name,email,address.city,roles" \
   --csv-array-separator " | " \
   --csv-delimiter ";"
 
-# Export index to CSV with auto-deduced columns (from index mapping or documents)
+# Export to CSV with auto-deduced columns (from index mapping or documents)
 npx elasticsearch-document-transfer \
   --source-node http://localhost:9200 \
   --source-index users \
   --target-file ./users_auto.csv.gz
 
-# Transfer from one cluster to another
+# Migrate from Elasticsearch to OpenSearch
 npx elasticsearch-document-transfer \
   --source-node https://prod-es.internal:9200 \
   --source-index products \
-  --target-node http://localhost:9200 \
-  --target-index products_dev \
-  --cursor-mode scroll
+  --target-type opensearch \
+  --target-node https://opensearch.internal:9200 \
+  --target-index products_v2
 ```
 
 ### 3. Programmatic API
@@ -145,18 +154,28 @@ async function run() {
       batchSize: 1000,
       cursorMode: 'scroll',
     },
-    target: {
-      elasticsearch: {
-        enabled: true,
+    targets: [
+      {
+        type: 'elasticsearch',
         node: 'http://localhost:9200',
         index: 'orders_copy',
         importMapping: true,
       },
-      file: {
-        enabled: true,
+      {
+        type: 'ndjson',
         filePath: './orders_backup.ndjson.gz',
+        format: 'bulk',
       },
-    },
+      {
+        type: 'csv',
+        filePath: './orders.csv',
+        fields: ['_id', 'total', 'customer.email', 'tags'],
+      },
+      {
+        type: 'json',
+        filePath: './orders.json',
+      },
+    ],
     transform: {
       // Optional: modify or filter documents on the fly
       fn: (doc, count) => {
@@ -167,10 +186,42 @@ async function run() {
     },
   });
 
-  console.log(`Transferred ${result.transferred} documents in ${result.durationMs}ms`);
+  console.log(`Transferred ${result.transferred} docs in ${result.durationMs}ms`);
+  console.log('Per-target summary:', result.targets);
 }
 
 run();
+```
+
+### 4. Adding Custom Targets
+
+You can send documents to Postgres, S3, Kafka, webhooks, or any custom destination:
+
+#### Option A: Inline Async Hooks (Recommended — no stream code needed)
+```javascript
+await transfer({
+  source: { node: 'http://localhost:9200', index: 'orders' },
+  targets: [
+    {
+      type: 'custom',
+      name: 'postgres-orders',
+      batchSize: 500,
+      init: async () => { await pgClient.connect(); },
+      writeBatch: async (docs) => { await insertOrders(pgClient, docs); },
+      close: async () => { await pgClient.end(); },
+    },
+  ],
+});
+```
+
+#### Option B: Pass Any Node.js `Writable` Stream Directly
+```javascript
+await transfer({
+  source: { node: 'http://localhost:9200', index: 'orders' },
+  targets: [
+    myS3UploadWritableStream, // backpressure and progress are tracked automatically
+  ],
+});
 ```
 
 ---
@@ -179,7 +230,7 @@ run();
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `source.node` | `string \| string[]` | `'http://localhost:9200'` | Source cluster URL(s) |
+| `source.node` | `string \| string[]` | *(required)* | Source cluster URL(s) |
 | `source.type` | `'elasticsearch' \| 'opensearch'` | `'elasticsearch'` | Client engine |
 | `source.index` | `string` | *(required)* | Source index name |
 | `source.query` | `object` | `{ match_all: {} }` | Elasticsearch Query DSL filter |
@@ -188,20 +239,11 @@ run();
 | `source.scrollTime` | `string` | `'2m'` | Keep-alive timeout for scroll context |
 | `source.auth` | `object` | `undefined` | `{ apiKey }` or `{ username, password }` |
 | `source.tls` | `object` | `undefined` | `{ rejectUnauthorized: false, ca: '...' }` |
-| `target.elasticsearch.enabled` | `boolean` | `true` | Enable Elasticsearch bulk indexing |
-| `target.elasticsearch.node` | `string` | `source.node` | Target cluster URL |
-| `target.elasticsearch.index` | `string` | `source.index` | Target index name |
-| `target.elasticsearch.batchSize` | `number` | `500` | Bulk batch size |
-| `target.elasticsearch.importMapping`| `boolean` | `false` | Sync and sanitize mappings from source |
-| `target.file.enabled` | `boolean` | `false` | Enable streaming to disk (can also use `target.csv` alias) |
-| `target.file.filePath` | `string` | `'output/data.ndjson'` | Output file path (`.gz` triggers gzip; `.csv`/`.csv.gz` defaults format to `'csv'`) |
-| `target.file.format` | `'bulk' \| 'source' \| 'document' \| 'csv'` | `'bulk'` (or `'csv'`) | Output file format (`bulk`, `source`, `document`, or `csv`) |
-| `target.file.fields` | `string[] \| object` | auto-deduced | Field paths or `{ Header: path }` map for CSV export |
-| `target.file.arraySeparator` | `string` | `','` | Separator used to join array elements in CSV cells |
-| `target.file.delimiter` | `string` | `','` | CSV column delimiter character |
-| `target.file.includeHeaders` | `boolean` | `true` | Write CSV header row at the top of the file |
+| `targets` | `Array<TargetConfig>` | *(required)* | List of target destinations (`elasticsearch`, `opensearch`, `csv`, `ndjson`, `json`, `custom`, or `Writable`) |
+| `targets[].enabled` | `boolean` | `true` | Enabled by default when present; set to `false` to skip a target entry |
+| `targets[].name` | `string` | auto | Display label used in live progress and summary output |
 
-> 📖 **Full Configuration Guide:** See [docs/CONFIGURATION.md](./docs/CONFIGURATION.md) for deep-dive explanations of all parameters and file formats.
+> 📖 **Full Configuration Guide:** See [docs/CONFIGURATION.md](./docs/CONFIGURATION.md) for per-type target schemas (`elasticsearch`, `opensearch`, `csv`, `ndjson`, `json`, `custom`) and transform hooks.
 
 ---
 
@@ -230,6 +272,7 @@ Run the automated test suite (uses Node.js built-in test runner):
 
 ```bash
 npm test
+npm run test:e2e
 ```
 
 ---

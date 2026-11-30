@@ -39,6 +39,7 @@
     "backup",
     "ndjson",
     "csv",
+    "json",
     "export",
     "streams",
     "bulk"

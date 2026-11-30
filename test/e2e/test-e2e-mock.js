@@ -167,6 +167,8 @@ const server = http.createServer((req, res) => {
 
 async function runTest() {
   const tmpBackupFile = path.join(__dirname, 'tmp_e2e_backup.ndjson.gz');
+  const tmpCsvFile = path.join(__dirname, 'tmp_e2e_export.csv');
+  const tmpJsonFile = path.join(__dirname, 'tmp_e2e_export.json');
 
   await new Promise(resolve => server.listen(PORT, HOST, resolve));
   console.log(`✓ Mock Elasticsearch server running at http://${HOST}:${PORT}`);
@@ -179,24 +181,38 @@ async function runTest() {
         batchSize: 500,
         cursorMode: 'scroll',
       },
-      target: {
-        elasticsearch: {
-          enabled: true,
+      targets: [
+        {
+          type: 'elasticsearch',
           node: `http://${HOST}:${PORT}`,
           index: 'mock_target_index',
           importMapping: true,
           batchSize: 500,
         },
-        file: {
-          enabled: true,
+        {
+          type: 'ndjson',
           filePath: tmpBackupFile,
+          format: 'bulk',
         },
-      },
+        {
+          type: 'csv',
+          filePath: tmpCsvFile,
+        },
+        {
+          type: 'json',
+          filePath: tmpJsonFile,
+        },
+      ],
     });
 
     console.log('\n--- E2E Verification ---');
     console.log(`Transferred docs: ${result.transferred}/${DOC_COUNT}`);
     assert.equal(result.transferred, DOC_COUNT, `Expected ${DOC_COUNT} docs to be transferred`);
+    assert.equal(result.targets.length, 4);
+    for (const targetResult of result.targets) {
+      assert.equal(targetResult.transferred, DOC_COUNT);
+      assert.equal(targetResult.failed, 0);
+    }
     assert.equal(targetDocs.size, DOC_COUNT, `Target cluster expected ${DOC_COUNT} docs`);
 
     // Verify backup file exists and is valid gzip
@@ -205,15 +221,24 @@ async function runTest() {
     const fileLines = decompressed.trim().split('\n');
     assert.equal(fileLines.length, DOC_COUNT * 2, 'File should have header + source for every doc');
 
+    // Verify CSV and JSON outputs
+    const csvLines = (await readFile(tmpCsvFile, 'utf-8')).trim().split('\n');
+    assert.equal(csvLines.length, DOC_COUNT + 1);
+    const jsonDocs = JSON.parse(await readFile(tmpJsonFile, 'utf-8'));
+    assert.equal(jsonDocs.length, DOC_COUNT);
+
     console.log(`✓ Target Elasticsearch received all ${targetDocs.size} documents.`);
     console.log(`✓ Backup file contains all ${fileLines.length / 2} compressed documents.`);
+    console.log(`✓ CSV and JSON exports verified (${DOC_COUNT} rows each).`);
     console.log(`✓ Mapping sync verified.`);
     console.log(`🎉 E2E MOCK TEST PASSED SUCCESSFULLY!\n`);
   } finally {
     server.close();
-    try {
-      await unlink(tmpBackupFile);
-    } catch {}
+    for (const f of [tmpBackupFile, tmpCsvFile, tmpJsonFile]) {
+      try {
+        await unlink(f);
+      } catch {}
+    }
   }
 }
 

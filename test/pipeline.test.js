@@ -6,7 +6,6 @@ const http = require('node:http');
 const { pipeline } = require('node:stream/promises');
 
 const { transfer } = require('../lib/transfer');
-
 const { ElasticsearchSourceStream } = require('../lib/streams/ElasticsearchSourceStream');
 const { DocumentTransformStream } = require('../lib/streams/DocumentTransformStream');
 const { ElasticsearchTargetStream } = require('../lib/streams/ElasticsearchTargetStream');
@@ -14,6 +13,7 @@ const { FileTargetStream } = require('../lib/streams/FileTargetStream');
 const { CsvTargetStream } = require('../lib/streams/CsvTargetStream');
 const { MultiWritableStream } = require('../lib/streams/MultiWritableStream');
 const { createPipeline } = require('../lib/pipeline/pipelineFactory');
+const { normalizeConfig } = require('../lib/config');
 
 const TMP_DIR = path.join(__dirname, 'tmp_pipeline');
 
@@ -25,7 +25,6 @@ describe('Full Pipeline Integration', () => {
   });
 
   test('streams from source through transform to multiple targets with backpressure', async () => {
-    // 1. Mock Source with 10 documents in 2 batches
     let page = 0;
     const mockSourceClient = {
       async search() {
@@ -65,16 +64,12 @@ describe('Full Pipeline Integration', () => {
       },
     };
 
-    // 2. Mock Target ES Client
     const targetIndexed = [];
     const mockTargetClient = {
       async bulk(params) {
         const ops = params.operations;
         for (let i = 0; i < ops.length; i += 2) {
-          targetIndexed.push({
-            header: ops[i],
-            body: ops[i + 1],
-          });
+          targetIndexed.push({ header: ops[i], body: ops[i + 1] });
         }
         return { errors: false, items: [] };
       },
@@ -94,36 +89,24 @@ describe('Full Pipeline Integration', () => {
       },
     });
 
-    const elasticTarget = new ElasticsearchTargetStream({
-      client: mockTargetClient,
-      batchSize: 4,
-    });
-
+    const elasticTarget = new ElasticsearchTargetStream({ client: mockTargetClient, batchSize: 4 });
     const filePath = path.join(TMP_DIR, 'pipeline_output.ndjson');
-    const fileTarget = new FileTargetStream({
-      filePath,
-      format: 'bulk',
-    });
-
+    const fileTarget = new FileTargetStream({ filePath, format: 'bulk' });
     const multiTarget = new MultiWritableStream([elasticTarget, fileTarget]);
 
-    // Run pipeline
     await pipeline(sourceStream, transformStream, multiTarget);
 
-    // Verify Elasticsearch target received all 10 documents
     assert.equal(targetIndexed.length, 10);
     assert.equal(targetIndexed[0].header.index._index, 'tgt_idx');
     assert.equal(targetIndexed[0].header.index._id, 'doc-1');
     assert.equal(targetIndexed[0].body.doubled, 2);
     assert.equal(targetIndexed[9].body.doubled, 20);
 
-    // Verify File target received all 10 documents
     const content = await readFile(filePath, 'utf-8');
-    const lines = content.trim().split('\n');
-    assert.equal(lines.length, 20); // 10 action lines + 10 source lines
+    assert.equal(content.trim().split('\n').length, 20);
   });
 
-  test('createPipeline instantiates CsvTargetStream and streams CSV output', async () => {
+  test('createPipeline builds CsvTargetStream from targets array', async () => {
     const csvPath = path.join(TMP_DIR, 'pipeline_output.csv');
     const mockSourceClient = {
       async search() {
@@ -146,41 +129,26 @@ describe('Full Pipeline Integration', () => {
       },
     };
 
-    const config = {
-      source: {
-        node: 'http://localhost:9200',
-        index: 'src',
-        query: { match_all: {} },
-        batchSize: 500,
-        cursorMode: 'scroll',
-        scrollTime: '2m',
-      },
-      target: {
-        elasticsearch: { enabled: false },
-        file: {
-          enabled: true,
-          filePath: csvPath,
-          format: 'csv',
-          fields: ['_id', 'name', 'tags'],
-          arraySeparator: ' | ',
-        },
-      },
-      transform: {},
-    };
+    const config = normalizeConfig({
+      source: { node: 'http://localhost:9200', index: 'src' },
+      targets: [
+        { type: 'csv', filePath: csvPath, fields: ['_id', 'name', 'tags'], arraySeparator: ' | ' },
+      ],
+    });
 
     const components = createPipeline({ config, sourceClient: mockSourceClient });
-    assert.ok(components.fileTargetStream instanceof CsvTargetStream);
+    assert.equal(components.targets.length, 1);
+    assert.ok(components.targets[0].stream instanceof CsvTargetStream);
 
     await pipeline(components.sourceStream, components.transformStream, components.compositeTarget);
 
-    const content = await readFile(csvPath, 'utf-8');
-    const lines = content.trim().split('\n');
+    const lines = (await readFile(csvPath, 'utf-8')).trim().split('\n');
     assert.equal(lines[0], '_id,name,tags');
     assert.equal(lines[1], '1,Alpha,"a | b"');
     assert.equal(lines[2], '2,Beta,"c | d"');
   });
 
-  test('transfer() falls back to document discovery when mapping properties are empty and reports accurate transferred count', async () => {
+  test('transfer() fans out to ES + CSV + NDJSON + JSON + Custom simultaneously and reports per-target summaries', async () => {
     const docs = Array.from({ length: 6 }, (_, i) => ({
       _id: `doc-${i + 1}`,
       _index: 'unmapped_src',
@@ -190,6 +158,9 @@ describe('Full Pipeline Integration', () => {
         arr: ['x', 'y'],
       },
     }));
+
+    const indexedInFirst = [];
+    const indexedInSecond = [];
 
     const server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://127.0.0.1');
@@ -241,6 +212,18 @@ describe('Full Pipeline Integration', () => {
           res.end(JSON.stringify({ succeeded: true }));
           return;
         }
+        if (url.pathname === '/_bulk') {
+          const lines = body.trim().split('\n');
+          for (let i = 0; i < lines.length; i += 2) {
+            const action = JSON.parse(lines[i]).index;
+            const doc = JSON.parse(lines[i + 1]);
+            if (action._index === 'copy_one') indexedInFirst.push({ action, doc });
+            if (action._index === 'copy_two') indexedInSecond.push({ action, doc });
+          }
+          res.writeHead(200);
+          res.end(JSON.stringify({ errors: false, items: [] }));
+          return;
+        }
         res.writeHead(404);
         res.end(JSON.stringify({ error: 'Not found' }));
       });
@@ -250,24 +233,61 @@ describe('Full Pipeline Integration', () => {
     const port = server.address().port;
 
     try {
-      const csvPath = path.join(TMP_DIR, 'unmapped_transfer.csv');
+      const csvPath = path.join(TMP_DIR, 'all_out.csv');
+      const ndjsonPath = path.join(TMP_DIR, 'all_out.ndjson');
+      const jsonPath = path.join(TMP_DIR, 'all_out.json');
+      const customSeen = [];
+
       const summary = await transfer({
         silent: true,
         source: { node: `http://127.0.0.1:${port}`, index: 'unmapped_src', batchSize: 10 },
-        target: {
-          elasticsearch: { enabled: false },
-          file: { enabled: true, filePath: csvPath, format: 'csv' },
-        },
+        targets: [
+          { type: 'elasticsearch', name: 'es-1', node: `http://127.0.0.1:${port}`, index: 'copy_one' },
+          { type: 'elasticsearch', name: 'es-2', node: `http://127.0.0.1:${port}`, index: 'copy_two' },
+          { type: 'csv', filePath: csvPath },
+          { type: 'ndjson', filePath: ndjsonPath, format: 'source' },
+          { type: 'json', filePath: jsonPath },
+          {
+            type: 'custom',
+            name: 'pg-sink',
+            batchSize: 4,
+            writeBatch: async batch => {
+              customSeen.push(...batch.map(d => d.id));
+            },
+          },
+        ],
       });
 
+      assert.equal(summary.success, true);
       assert.equal(summary.transferred, 6);
+      assert.equal(summary.failed, 0);
+      assert.equal(summary.targets.length, 6);
+      assert.deepEqual(
+        summary.targets.map(t => ({ name: t.name, type: t.type, transferred: t.transferred, failed: t.failed })),
+        [
+          { name: 'es-1', type: 'elasticsearch', transferred: 6, failed: 0 },
+          { name: 'es-2', type: 'elasticsearch', transferred: 6, failed: 0 },
+          { name: `csv:${csvPath}`, type: 'csv', transferred: 6, failed: 0 },
+          { name: `ndjson:${ndjsonPath}`, type: 'ndjson', transferred: 6, failed: 0 },
+          { name: `json:${jsonPath}`, type: 'json', transferred: 6, failed: 0 },
+          { name: 'pg-sink', type: 'custom', transferred: 6, failed: 0 },
+        ]
+      );
 
-      const content = await readFile(csvPath, 'utf-8');
-      const lines = content.trim().split('\n');
-      assert.equal(lines.length, 7);
-      assert.equal(lines[0], '_id,name,nested.a,arr');
-      assert.equal(lines[1], 'doc-1,User 1,10,"x,y"');
-      assert.equal(lines[6], 'doc-6,User 6,15,"x,y"');
+      assert.equal(indexedInFirst.length, 6);
+      assert.equal(indexedInSecond.length, 6);
+      assert.equal(customSeen.length, 6);
+
+      const csvLines = (await readFile(csvPath, 'utf-8')).trim().split('\n');
+      assert.equal(csvLines.length, 7);
+      assert.equal(csvLines[0], '_id,name,nested.a,arr');
+
+      const ndjsonLines = (await readFile(ndjsonPath, 'utf-8')).trim().split('\n');
+      assert.equal(ndjsonLines.length, 6);
+
+      const jsonParsed = JSON.parse(await readFile(jsonPath, 'utf-8'));
+      assert.equal(jsonParsed.length, 6);
+      assert.equal(jsonParsed[0].name, 'User 1');
     } finally {
       await new Promise(resolve => server.close(resolve));
     }
@@ -326,15 +346,12 @@ describe('Full Pipeline Integration', () => {
       const summary = await transfer({
         silent: true,
         source: { node: `http://127.0.0.1:${port}`, index: 'empty_idx' },
-        target: {
-          elasticsearch: { enabled: false },
-          file: { enabled: true, filePath: csvPath, format: 'csv' },
-        },
+        targets: [{ type: 'csv', filePath: csvPath }],
       });
 
       assert.equal(summary.transferred, 0);
-      const content = await readFile(csvPath, 'utf-8');
-      assert.equal(content, '');
+      assert.equal(summary.targets[0].transferred, 0);
+      assert.equal(await readFile(csvPath, 'utf-8'), '');
     } finally {
       await new Promise(resolve => server.close(resolve));
     }

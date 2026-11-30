@@ -7,71 +7,127 @@ const { loadConfigFile } = require('../lib/config');
 const pkg = require('../package.json');
 
 /**
+ * Infers target type (`csv`, `json`, or `ndjson`) from a file path and optional format flag.
+ * @param {string} filePath
+ * @param {string} [format]
+ * @returns {'csv'|'json'|'ndjson'}
+ */
+function inferFileTargetType(filePath, format) {
+  if (format === 'csv') return 'csv';
+  if (format === 'json') return 'json';
+  const lower = String(filePath || '').toLowerCase();
+  if (lower.endsWith('.csv') || lower.endsWith('.csv.gz')) return 'csv';
+  if (lower.endsWith('.json') || lower.endsWith('.json.gz')) return 'json';
+  return 'ndjson';
+}
+
+/**
+ * Builds a file target configuration object from CLI flags for a single output path.
+ * @param {string} filePath
+ * @param {import('./cliOptions').ParsedCliFlags} cliFlags
+ * @returns {Object}
+ */
+function buildFileTargetFromCli(filePath, cliFlags) {
+  const type = inferFileTargetType(filePath, cliFlags.format);
+  const target = { type, filePath };
+
+  if (type === 'ndjson' && cliFlags.format && ['bulk', 'source', 'document'].includes(cliFlags.format)) {
+    target.format = cliFlags.format;
+  } else if (type === 'json' && cliFlags.format && ['source', 'document'].includes(cliFlags.format)) {
+    target.format = cliFlags.format;
+  } else if (type === 'csv') {
+    if (cliFlags.csvFields) {
+      target.fields = cliFlags.csvFields.split(',').map(s => s.trim());
+    }
+    if (cliFlags.csvArraySeparator !== undefined) {
+      target.arraySeparator = cliFlags.csvArraySeparator;
+    }
+    if (cliFlags.csvDelimiter !== undefined) {
+      target.delimiter = cliFlags.csvDelimiter;
+    }
+  }
+
+  return target;
+}
+
+/**
  * Merges CLI flags over file-based configuration.
  * @param {import('../lib/types').TransferConfig} baseConfig - Loaded configuration object
  * @param {import('./cliOptions').ParsedCliFlags} cliFlags - Parsed CLI options from Commander
  * @returns {import('../lib/types').TransferConfig} Combined configuration
  */
-function mergeCliOverrides(baseConfig, cliFlags) {
+function mergeCliOverrides(baseConfig = {}, cliFlags = {}) {
   const merged = { ...baseConfig };
 
   if (cliFlags.sourceNode || cliFlags.sourceIndex || cliFlags.cursorMode || cliFlags.batchSize) {
-    merged.source = merged.source || {};
+    merged.source = { ...(merged.source || {}) };
     if (cliFlags.sourceNode) merged.source.node = cliFlags.sourceNode;
     if (cliFlags.sourceIndex) merged.source.index = cliFlags.sourceIndex;
     if (cliFlags.cursorMode) merged.source.cursorMode = cliFlags.cursorMode;
     if (cliFlags.batchSize) merged.source.batchSize = cliFlags.batchSize;
   }
 
-  if (cliFlags.targetNode || cliFlags.targetIndex) {
-    merged.target = merged.target || {};
-    merged.target.elasticsearch = merged.target.elasticsearch || {};
-    merged.target.elasticsearch.enabled = true;
-    if (cliFlags.targetNode) merged.target.elasticsearch.node = cliFlags.targetNode;
-    if (cliFlags.targetIndex) merged.target.elasticsearch.index = cliFlags.targetIndex;
+  const targets = Array.isArray(merged.targets) ? merged.targets.map(t => ({ ...t })) : [];
+
+  // 1. Cluster target overrides (--target-node / --target-index / --target-type)
+  if (cliFlags.targetNode || cliFlags.targetIndex || cliFlags.targetType) {
+    const existingCluster = targets.find(t => t.type === 'elasticsearch' || t.type === 'opensearch');
+    if (existingCluster) {
+      if (cliFlags.targetType) existingCluster.type = cliFlags.targetType;
+      if (cliFlags.targetNode) existingCluster.node = cliFlags.targetNode;
+      if (cliFlags.targetIndex) existingCluster.index = cliFlags.targetIndex;
+      existingCluster.enabled = true;
+    } else {
+      targets.push({
+        type: cliFlags.targetType || 'elasticsearch',
+        node: cliFlags.targetNode,
+        index: cliFlags.targetIndex,
+      });
+    }
   }
 
-  const hasFileOverride =
-    cliFlags.targetFile ||
-    cliFlags.format ||
+  // 2. File target flags (--target-file repeatable)
+  const targetFiles = cliFlags.targetFile
+    ? (Array.isArray(cliFlags.targetFile) ? cliFlags.targetFile : [cliFlags.targetFile])
+    : [];
+
+  for (const filePath of targetFiles) {
+    targets.push(buildFileTargetFromCli(filePath, cliFlags));
+  }
+
+  // 3. Apply CSV/format overrides onto matching existing file targets when used with --config
+  const hasCsvOptionOverride =
     cliFlags.csvFields ||
     cliFlags.csvArraySeparator !== undefined ||
-    cliFlags.csvDelimiter !== undefined;
+    cliFlags.csvDelimiter !== undefined ||
+    cliFlags.format;
 
-  if (hasFileOverride) {
-    merged.target = { ...(merged.target || {}) };
-    merged.target.file = { ...(merged.target.csv || {}), ...(merged.target.file || {}) };
-    delete merged.target.csv;
-    if (merged.target.file.enabled === undefined || cliFlags.targetFile || cliFlags.format || cliFlags.csvFields) {
-      merged.target.file.enabled = true;
-    }
-    if (cliFlags.targetFile) {
-      merged.target.file.filePath = cliFlags.targetFile;
-      if (!cliFlags.format && (cliFlags.targetFile.endsWith('.csv') || cliFlags.targetFile.endsWith('.csv.gz'))) {
-        merged.target.file.format = 'csv';
+  if (targetFiles.length === 0 && hasCsvOptionOverride) {
+    for (const target of targets) {
+      if (cliFlags.format === 'csv' || (cliFlags.csvFields && (target.type === 'ndjson' || target.type === 'json'))) {
+        target.type = 'csv';
+      } else if (cliFlags.format === 'json' && target.type === 'ndjson') {
+        target.type = 'json';
+      } else if (cliFlags.format && (target.type === 'ndjson' || target.type === 'json')) {
+        target.format = cliFlags.format;
       }
-    }
-    if (cliFlags.format) {
-      merged.target.file.format = cliFlags.format;
-    } else if (cliFlags.csvFields) {
-      merged.target.file.format = 'csv';
-    }
-    if (cliFlags.csvFields) {
-      merged.target.file.fields = cliFlags.csvFields.split(',').map(s => s.trim());
-    }
-    if (cliFlags.csvArraySeparator !== undefined) {
-      merged.target.file.arraySeparator = cliFlags.csvArraySeparator;
-    }
-    if (cliFlags.csvDelimiter !== undefined) {
-      merged.target.file.delimiter = cliFlags.csvDelimiter;
+
+      if (target.type === 'csv') {
+        if (cliFlags.csvFields) {
+          target.fields = cliFlags.csvFields.split(',').map(s => s.trim());
+        }
+        if (cliFlags.csvArraySeparator !== undefined) {
+          target.arraySeparator = cliFlags.csvArraySeparator;
+        }
+        if (cliFlags.csvDelimiter !== undefined) {
+          target.delimiter = cliFlags.csvDelimiter;
+        }
+      }
     }
   }
 
-  // If running via CLI flags with a target file and no target node, ensure elasticsearch target is not enabled
-  if (cliFlags.targetFile && !cliFlags.targetNode && !cliFlags.targetIndex && !cliFlags.config) {
-    if (merged.target && merged.target.elasticsearch) {
-      merged.target.elasticsearch.enabled = false;
-    }
+  if (targets.length > 0) {
+    merged.targets = targets;
   }
 
   if (cliFlags.silent) {
@@ -85,10 +141,9 @@ const program = new Command();
 
 program
   .name('elasticsearch-document-transfer')
-  .description('Stream documents between Elasticsearch/OpenSearch clusters or export to NDJSON / CSV files')
+  .description('Stream documents between Elasticsearch/OpenSearch clusters or export to CSV, NDJSON, JSON, and custom targets')
   .version(pkg.version, '-v, --version', 'Output the current version');
 
-// Register modular options
 for (const opt of cliOptions) {
   if (opt.coerce) {
     program.option(opt.flags, opt.description, opt.coerce, opt.defaultValue);
@@ -108,7 +163,6 @@ program.action(async options => {
       process.exit(1);
     }
   } else if (!options.sourceIndex) {
-    // If no --config and no CLI flags provided, look for default config.json or config.js
     try {
       config = await loadConfigFile();
     } catch (err) {
@@ -137,4 +191,5 @@ if (require.main === module) {
 
 module.exports = {
   mergeCliOverrides,
+  inferFileTargetType,
 };
