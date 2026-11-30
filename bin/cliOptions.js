@@ -11,10 +11,11 @@
  * @property {string} [config] - Path to config file
  * @property {string} [sourceNode] - Source cluster URL
  * @property {string} [sourceIndex] - Source index name
+ * @property {'elasticsearch'|'opensearch'} [targetType] - Target cluster engine type
  * @property {string} [targetNode] - Target cluster URL
  * @property {string} [targetIndex] - Target index name
- * @property {string} [targetFile] - Output file path
- * @property {'bulk'|'source'|'document'|'csv'} [format] - File format
+ * @property {string|string[]} [targetFile] - Output file path(s)
+ * @property {'bulk'|'source'|'document'|'csv'|'json'} [format] - File format override
  * @property {string} [csvFields] - Comma-separated list of fields for CSV export
  * @property {string} [csvArraySeparator] - Separator for array fields in CSV
  * @property {string} [csvDelimiter] - Delimiter for CSV columns
@@ -41,6 +42,10 @@ const cliOptions = [
     description: 'Source index name',
   },
   {
+    flags: '--target-type <type>',
+    description: 'Target cluster engine type: "elasticsearch" or "opensearch"',
+  },
+  {
     flags: '--target-node <url>',
     description: 'Target Elasticsearch/OpenSearch cluster URL',
   },
@@ -50,11 +55,12 @@ const cliOptions = [
   },
   {
     flags: '--target-file <path>',
-    description: 'Output file path (NDJSON or CSV format; .gz extension enables gzip)',
+    description: 'Output file path (repeatable; infers csv, json, or ndjson; .gz enables gzip)',
+    coerce: (value, previous = []) => [...previous, value],
   },
   {
     flags: '--format <format>',
-    description: 'Output file format: "bulk", "source", "document", or "csv"',
+    description: 'Output format for file targets ("bulk", "source", "document", "csv", or "json")',
   },
   {
     flags: '--csv-fields <fields>',

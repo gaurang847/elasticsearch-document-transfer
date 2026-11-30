@@ -10,19 +10,18 @@
       "match_all": {}
     }
   },
-  "target": {
-    "elasticsearch": {
-      "enabled": true,
-      "node": "http://localhost:9200",
+  "targets": [
+    {
       "type": "elasticsearch",
+      "node": "http://localhost:9200",
       "index": "my_target_index",
       "batchSize": 500,
       "importMapping": true
     },
-    "file": {
-      "enabled": true,
+    {
+      "type": "ndjson",
       "filePath": "output/backup.ndjson.gz",
       "format": "bulk"
     }
-  }
+  ]
 }

@@ -1,186 +1,173 @@
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { Writable } = require('node:stream');
 const { normalizeConfig, loadConfigFile } = require('../lib/config');
 const { mergeCliOverrides } = require('../bin/cli');
 
-describe('Config Normalizer', () => {
-  test('normalizes modern config correctly', () => {
+describe('Config Normalizer & CLI Overrides', () => {
+  test('normalizes targets array across multiple target types', () => {
+    const rawWritable = new Writable({
+      objectMode: true,
+      write(_c, _e, cb) { cb(); },
+    });
+
     const raw = {
       source: {
         node: 'http://localhost:9200',
         index: 'source_idx',
         batchSize: 250,
       },
-      target: {
-        elasticsearch: {
-          enabled: true,
-          node: 'http://localhost:9201',
-          index: 'target_idx',
-        },
-      },
+      targets: [
+        { type: 'elasticsearch', node: 'http://localhost:9201', index: 'target_idx' },
+        { type: 'opensearch', node: 'http://localhost:9202' },
+        { type: 'csv', filePath: 'out/data.csv', fields: ['_id', 'title'], arraySeparator: ' | ' },
+        { type: 'ndjson', filePath: 'out/data.ndjson.gz', format: 'bulk' },
+        { type: 'json', filePath: 'out/data.json', pretty: true },
+        rawWritable,
+      ],
     };
 
     const cfg = normalizeConfig(raw);
     assert.equal(cfg.source.node, 'http://localhost:9200');
     assert.equal(cfg.source.index, 'source_idx');
     assert.equal(cfg.source.batchSize, 250);
-    assert.equal(cfg.target.elasticsearch.enabled, true);
-    assert.equal(cfg.target.elasticsearch.node, 'http://localhost:9201');
-    assert.equal(cfg.target.file.enabled, false);
+    assert.equal(cfg.targets.length, 6);
+
+    assert.equal(cfg.targets[0].type, 'elasticsearch');
+    assert.equal(cfg.targets[0].name, 'elasticsearch:target_idx');
+    assert.equal(cfg.targets[1].type, 'opensearch');
+    assert.equal(cfg.targets[1].resolvedIndex, 'source_idx');
+    assert.equal(cfg.targets[2].type, 'csv');
+    assert.deepEqual(cfg.targets[2].fields, ['_id', 'title']);
+    assert.equal(cfg.targets[2].arraySeparator, ' | ');
+    assert.equal(cfg.targets[3].type, 'ndjson');
+    assert.equal(cfg.targets[3].format, 'bulk');
+    assert.equal(cfg.targets[4].type, 'json');
+    assert.equal(cfg.targets[4].pretty, true);
+    assert.equal(cfg.targets[5].type, 'custom');
+    assert.equal(cfg.targets[5].stream, rawWritable);
   });
 
-  test('throws error if source.node is missing', () => {
+  test('filters out targets with enabled: false and rejects when none remain', () => {
+    const cfg = normalizeConfig({
+      source: { node: 'http://localhost:9200', index: 'idx' },
+      targets: [
+        { type: 'elasticsearch', enabled: false },
+        { type: 'csv', filePath: 'out.csv' },
+      ],
+    });
+    assert.equal(cfg.targets.length, 1);
+    assert.equal(cfg.targets[0].type, 'csv');
+
     assert.throws(
-      () => normalizeConfig({ source: { index: 'my_idx' }, target: { file: { filePath: 'out.ndjson' } } }),
+      () => normalizeConfig({
+        source: { node: 'http://localhost:9200', index: 'idx' },
+        targets: [
+          { type: 'elasticsearch', enabled: false },
+          { type: 'ndjson', enabled: false },
+        ],
+      }),
+      /All targets are disabled/
+    );
+  });
+
+  test('throws validation errors for missing source or targets array', () => {
+    assert.throws(
+      () => normalizeConfig({ source: { index: 'my_idx' }, targets: [{ type: 'ndjson' }] }),
       /source\.node.*required/
     );
-  });
-
-  test('throws error if source.index is missing', () => {
     assert.throws(
-      () => normalizeConfig({ source: { node: 'http://localhost:9200' }, target: { file: { filePath: 'out.ndjson' } } }),
+      () => normalizeConfig({ source: { node: 'http://localhost:9200' }, targets: [{ type: 'ndjson' }] }),
       /source\.index.*required/
     );
-  });
-
-  test('throws error if neither elasticsearch nor file target is enabled', () => {
+    assert.throws(
+      () => normalizeConfig({ source: { node: 'http://localhost:9200', index: 'my_idx' }, targets: [] }),
+      /"targets" array.*required/
+    );
     assert.throws(
       () => normalizeConfig({
         source: { node: 'http://localhost:9200', index: 'my_idx' },
-        target: { elasticsearch: { enabled: false }, file: { enabled: false } },
+        targets: [{ type: 'unknown-engine' }],
       }),
-      /Both targets are disabled/
+      /Unsupported target type/
     );
   });
 
-  test('throws error if both targets are explicitly disabled even with node/filePath provided', () => {
-    assert.throws(
-      () => normalizeConfig({
-        source: { node: 'http://localhost:9200', index: 'my_idx' },
-        target: {
-          elasticsearch: { enabled: false, node: 'http://localhost:9200' },
-          file: { enabled: false, filePath: 'out.ndjson' },
-        },
-      }),
-      /Both targets are disabled/
-    );
-  });
-
-  test('loadConfigFile loads sample config asynchronously using promises', async () => {
+  test('loadConfigFile loads sample config asynchronously and rejects missing custom path', async () => {
     const samplePath = path.resolve(__dirname, '../config-sample.json');
     const loaded = await loadConfigFile(samplePath);
     assert.ok(loaded);
     assert.equal(loaded.source.index, 'my_source_index');
-  });
+    assert.ok(Array.isArray(loaded.targets));
 
-  test('loadConfigFile rejects if custom path does not exist', async () => {
     await assert.rejects(
       () => loadConfigFile('/non/existent/path/config.json'),
       /Configuration file not found/
     );
   });
 
-  test('normalizes CSV target configuration when format or .csv extension is specified', () => {
-    const raw = {
-      source: { node: 'http://localhost:9200', index: 'idx' },
-      target: {
-        file: {
-          filePath: 'out/data.csv',
-          fields: ['_id', 'title', 'user.name'],
-          arraySeparator: ' | ',
-        },
-      },
-    };
-
-    const cfg = normalizeConfig(raw);
-    assert.equal(cfg.target.file.enabled, true);
-    assert.equal(cfg.target.file.format, 'csv');
-    assert.deepEqual(cfg.target.file.fields, ['_id', 'title', 'user.name']);
-    assert.equal(cfg.target.file.arraySeparator, ' | ');
-  });
-
-  test('normalizes target.csv alias', () => {
-    const raw = {
-      source: { node: 'http://localhost:9200', index: 'idx' },
-      target: {
-        csv: {
-          filePath: 'export.csv',
-          fields: { ID: '_id', Title: 'title' },
-        },
-      },
-    };
-
-    const cfg = normalizeConfig(raw);
-    assert.equal(cfg.target.file.enabled, true);
-    assert.equal(cfg.target.file.format, 'csv');
-    assert.deepEqual(cfg.target.file.fields, { ID: '_id', Title: 'title' });
-  });
-
-  test('mergeCliOverrides automatically sets format to csv when targetFile ends in .csv or csvFields is passed', () => {
-    const base = {
-      target: {
-        file: { enabled: true, filePath: 'backup.ndjson', format: 'bulk' },
-        elasticsearch: { enabled: true, index: 'my_idx' },
-      },
-    };
-
+  test('mergeCliOverrides builds multiple file targets from repeatable --target-file flags', () => {
     const flags = {
       sourceNode: 'http://localhost:9200',
       sourceIndex: 'source_idx',
-      targetFile: 'output/data.csv',
+      targetFile: ['output/data.csv', 'output/backup.ndjson.gz', 'output/data.json'],
       csvFields: '_id,title,author.name',
       csvArraySeparator: ' | ',
+      csvDelimiter: ';',
     };
 
-    const merged = mergeCliOverrides(base, flags);
-    assert.equal(merged.target.file.format, 'csv');
-    assert.deepEqual(merged.target.file.fields, ['_id', 'title', 'author.name']);
-    assert.equal(merged.target.file.arraySeparator, ' | ');
-    // When CLI specifies targetFile without targetNode or config, elasticsearch target is disabled
-    assert.equal(merged.target.elasticsearch.enabled, false);
-
+    const merged = mergeCliOverrides({}, flags);
     const normalized = normalizeConfig(merged);
-    assert.equal(normalized.target.file.format, 'csv');
+
+    assert.equal(normalized.targets.length, 3);
+    assert.equal(normalized.targets[0].type, 'csv');
+    assert.deepEqual(normalized.targets[0].fields, ['_id', 'title', 'author.name']);
+    assert.equal(normalized.targets[0].arraySeparator, ' | ');
+    assert.equal(normalized.targets[0].delimiter, ';');
+
+    assert.equal(normalized.targets[1].type, 'ndjson');
+    assert.equal(normalized.targets[1].filePath, 'output/backup.ndjson.gz');
+
+    assert.equal(normalized.targets[2].type, 'json');
+    assert.equal(normalized.targets[2].filePath, 'output/data.json');
   });
 
-  test('mergeCliOverrides applies --csv-delimiter and --csv-array-separator when used with --config alone', () => {
+  test('mergeCliOverrides applies --csv-delimiter and --csv-array-separator with --config alone', () => {
     const base = {
       source: { node: 'http://localhost:9200', index: 'idx' },
-      target: {
-        file: { enabled: true, filePath: 'out.csv', format: 'csv' },
-      },
+      targets: [
+        { type: 'csv', filePath: 'out.csv' },
+        { type: 'ndjson', filePath: 'out.ndjson' },
+      ],
     };
 
-    const flags = {
+    const merged = mergeCliOverrides(base, {
       config: 'csv-config.json',
       csvDelimiter: ';',
       csvArraySeparator: ' | ',
-    };
-
-    const merged = mergeCliOverrides(base, flags);
-    assert.equal(merged.target.file.delimiter, ';');
-    assert.equal(merged.target.file.arraySeparator, ' | ');
-    assert.equal(merged.target.file.filePath, 'out.csv');
-    assert.equal(merged.target.file.enabled, true);
+    });
 
     const normalized = normalizeConfig(merged);
-    assert.equal(normalized.target.file.delimiter, ';');
-    assert.equal(normalized.target.file.arraySeparator, ' | ');
+    assert.equal(normalized.targets[0].type, 'csv');
+    assert.equal(normalized.targets[0].delimiter, ';');
+    assert.equal(normalized.targets[0].arraySeparator, ' | ');
+    assert.equal(normalized.targets[1].type, 'ndjson');
   });
 
-  test('mergeCliOverrides preserves target.csv alias when overriding delimiter', () => {
-    const base = {
-      source: { node: 'http://localhost:9200', index: 'idx' },
-      target: {
-        csv: { filePath: 'alias.csv' },
-      },
-    };
+  test('mergeCliOverrides supports --target-type opensearch with --target-node and --target-index', () => {
+    const merged = mergeCliOverrides({}, {
+      sourceNode: 'http://localhost:9200',
+      sourceIndex: 'src',
+      targetType: 'opensearch',
+      targetNode: 'http://localhost:9202',
+      targetIndex: 'dst_os',
+    });
 
-    const merged = mergeCliOverrides(base, { config: 'csv.json', csvDelimiter: ';' });
     const normalized = normalizeConfig(merged);
-    assert.equal(normalized.target.file.filePath, 'alias.csv');
-    assert.equal(normalized.target.file.format, 'csv');
-    assert.equal(normalized.target.file.delimiter, ';');
+    assert.equal(normalized.targets.length, 1);
+    assert.equal(normalized.targets[0].type, 'opensearch');
+    assert.equal(normalized.targets[0].node, 'http://localhost:9202');
+    assert.equal(normalized.targets[0].index, 'dst_os');
   });
 });
