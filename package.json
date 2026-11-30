@@ -1,6 +1,6 @@
 {
   "name": "elasticsearch-document-transfer",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "High-performance stream pipeline to transfer documents between Elasticsearch / OpenSearch instances or export to NDJSON and CSV files.",
   "main": "index.js",
   "types": "index.d.ts",
