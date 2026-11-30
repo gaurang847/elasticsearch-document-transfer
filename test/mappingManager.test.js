@@ -87,4 +87,18 @@ describe('MappingManager', () => {
       'seller.location.country',
     ]);
   });
+
+  test('returns empty array when mapping properties are empty (e.g. dynamic: false)', () => {
+    const rawMapping = {
+      unmapped_idx: {
+        mappings: {
+          dynamic: false,
+          properties: {},
+        },
+      },
+    };
+
+    const fields = extractFieldPathsFromMapping(rawMapping, 'unmapped_idx');
+    assert.deepEqual(fields, []);
+  });
 });

@@ -31,10 +31,20 @@ function mergeCliOverrides(baseConfig, cliFlags) {
     if (cliFlags.targetIndex) merged.target.elasticsearch.index = cliFlags.targetIndex;
   }
 
-  if (cliFlags.targetFile || cliFlags.format || cliFlags.csvFields) {
-    merged.target = merged.target || {};
-    merged.target.file = merged.target.file || {};
-    merged.target.file.enabled = true;
+  const hasFileOverride =
+    cliFlags.targetFile ||
+    cliFlags.format ||
+    cliFlags.csvFields ||
+    cliFlags.csvArraySeparator !== undefined ||
+    cliFlags.csvDelimiter !== undefined;
+
+  if (hasFileOverride) {
+    merged.target = { ...(merged.target || {}) };
+    merged.target.file = { ...(merged.target.csv || {}), ...(merged.target.file || {}) };
+    delete merged.target.csv;
+    if (merged.target.file.enabled === undefined || cliFlags.targetFile || cliFlags.format || cliFlags.csvFields) {
+      merged.target.file.enabled = true;
+    }
     if (cliFlags.targetFile) {
       merged.target.file.filePath = cliFlags.targetFile;
       if (!cliFlags.format && (cliFlags.targetFile.endsWith('.csv') || cliFlags.targetFile.endsWith('.csv.gz'))) {

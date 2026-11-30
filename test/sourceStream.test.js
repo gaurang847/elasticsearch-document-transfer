@@ -79,6 +79,7 @@ describe('ElasticsearchSourceStream', () => {
     const mockClient = {
       async search(params) {
         searchCalls++;
+        assert.deepEqual(params.sort, ['_doc']);
         if (searchCalls === 1) {
           assert.equal(params.search_after, undefined);
           return {

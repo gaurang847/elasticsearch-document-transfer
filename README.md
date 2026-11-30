@@ -208,7 +208,7 @@ run();
   * Automatically applies `_doc` sorting for optimal extraction throughput.
   * Scroll contexts are automatically cleared (`clearScroll`) on completion to avoid memory leaks.
 * **`search_after`:**
-  * Uses stateless pagination sorted by `_shard_doc`.
+  * Uses stateless pagination sorted by `_doc` by default (custom `sort` supported).
   * Recommended when cluster administrators restrict open scroll contexts on busy multi-tenant production clusters.
 
 ---

@@ -41,7 +41,7 @@ Configures the source Elasticsearch or OpenSearch cluster from which documents a
 | `batchSize` | `number` | `500` | Number of documents returned per scroll/search request. See [Rules of Thumb](#rules-of-thumb-performance-tuning). |
 | `cursorMode` | `'scroll' \| 'search_after'` | `'scroll'` | Cursor pagination strategy. See [Rules of Thumb](#rules-of-thumb-performance-tuning). |
 | `scrollTime` | `string` | `'2m'` | Keep-alive timeout for the scroll context on the cluster. The context is automatically freed via `clearScroll` on completion. |
-| `sort` | `array` | `['_doc']` / `['_shard_doc']` | Custom sort order for document extraction. |
+| `sort` | `array` | `['_doc']` | Custom sort order for document extraction. |
 | `sourceFields` | `string[]` | `undefined` | Specific fields to include from `_source`. Omit to extract all fields. |
 | `auth.apiKey` | `string` | `undefined` | Elastic API Key authentication token. |
 | `auth.username` / `auth.password` | `string` | `undefined` | Basic authentication credentials. |
@@ -206,5 +206,5 @@ module.exports = {
   * Automatically sorts by `_doc` for the fastest extraction speed.
   * Our engine automatically calls `clearScroll` on completion to prevent memory leaks on your cluster.
 * **`search_after`:**
-  * Uses stateless pagination sorted by `_shard_doc`.
+  * Uses stateless pagination sorted by `_doc` by default (custom `sort` supported).
   * Best used when cluster administrators restrict long-running scroll contexts on heavily loaded production clusters.

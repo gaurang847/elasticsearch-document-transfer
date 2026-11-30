@@ -143,4 +143,44 @@ describe('Config Normalizer', () => {
     const normalized = normalizeConfig(merged);
     assert.equal(normalized.target.file.format, 'csv');
   });
+
+  test('mergeCliOverrides applies --csv-delimiter and --csv-array-separator when used with --config alone', () => {
+    const base = {
+      source: { node: 'http://localhost:9200', index: 'idx' },
+      target: {
+        file: { enabled: true, filePath: 'out.csv', format: 'csv' },
+      },
+    };
+
+    const flags = {
+      config: 'csv-config.json',
+      csvDelimiter: ';',
+      csvArraySeparator: ' | ',
+    };
+
+    const merged = mergeCliOverrides(base, flags);
+    assert.equal(merged.target.file.delimiter, ';');
+    assert.equal(merged.target.file.arraySeparator, ' | ');
+    assert.equal(merged.target.file.filePath, 'out.csv');
+    assert.equal(merged.target.file.enabled, true);
+
+    const normalized = normalizeConfig(merged);
+    assert.equal(normalized.target.file.delimiter, ';');
+    assert.equal(normalized.target.file.arraySeparator, ' | ');
+  });
+
+  test('mergeCliOverrides preserves target.csv alias when overriding delimiter', () => {
+    const base = {
+      source: { node: 'http://localhost:9200', index: 'idx' },
+      target: {
+        csv: { filePath: 'alias.csv' },
+      },
+    };
+
+    const merged = mergeCliOverrides(base, { config: 'csv.json', csvDelimiter: ';' });
+    const normalized = normalizeConfig(merged);
+    assert.equal(normalized.target.file.filePath, 'alias.csv');
+    assert.equal(normalized.target.file.format, 'csv');
+    assert.equal(normalized.target.file.delimiter, ';');
+  });
 });
