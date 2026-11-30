@@ -4,7 +4,7 @@
 
 A modern, high-performance, stream-based data transfer and backup pipeline for **Elasticsearch (7.x, 8.x, 9.x)** and **OpenSearch (1.x, 2.x)**.
 
-Stream documents between clusters, sync indices, or dump/restore data to NDJSON / JSONL files with native Node.js stream backpressure, zero buffer bloat, and automatic cursor cleanup.
+Stream documents between clusters, sync indices, or export data to NDJSON / JSONL / CSV files with native Node.js stream backpressure, zero buffer bloat, and automatic cursor cleanup.
 
 ---
 
@@ -66,7 +66,7 @@ npx elasticsearch-document-transfer --help
 
 ### 1. Using CLI with a Config File
 
-1. Create a `config.json` in your working directory (see [`config-sample.json`](file:///home/gaurang/projects/elasticsearch-document-transfer/config-sample.json)):
+1. Create a `config.json` in your working directory (see [`config-sample.json`](./config-sample.json)):
 
 ```json
 {
@@ -107,13 +107,20 @@ npx elasticsearch-document-transfer \
   --source-index users \
   --target-file ./users_backup.ndjson.gz
 
-# Export index directly to CSV with specific columns
+# Export index directly to CSV with custom columns, separator, and delimiter
 npx elasticsearch-document-transfer \
   --source-node http://localhost:9200 \
   --source-index users \
   --target-file ./users.csv \
   --csv-fields "_id,name,email,address.city,roles" \
-  --csv-array-separator " | "
+  --csv-array-separator " | " \
+  --csv-delimiter ";"
+
+# Export index to CSV with auto-deduced columns (from index mapping or documents)
+npx elasticsearch-document-transfer \
+  --source-node http://localhost:9200 \
+  --source-index users \
+  --target-file ./users_auto.csv.gz
 
 # Transfer from one cluster to another
 npx elasticsearch-document-transfer \
@@ -186,11 +193,15 @@ run();
 | `target.elasticsearch.index` | `string` | `source.index` | Target index name |
 | `target.elasticsearch.batchSize` | `number` | `500` | Bulk batch size |
 | `target.elasticsearch.importMapping`| `boolean` | `false` | Sync and sanitize mappings from source |
-| `target.file.enabled` | `boolean` | `false` | Enable streaming to disk |
-| `target.file.filePath` | `string` | `'output/data.ndjson'` | Output file path (`.gz` triggers gzip) |
-| `target.file.format` | `'bulk' \| 'source' \| 'document'` | `'bulk'` | Output file format (`bulk`, `source`, `document`) |
+| `target.file.enabled` | `boolean` | `false` | Enable streaming to disk (can also use `target.csv` alias) |
+| `target.file.filePath` | `string` | `'output/data.ndjson'` | Output file path (`.gz` triggers gzip; `.csv`/`.csv.gz` defaults format to `'csv'`) |
+| `target.file.format` | `'bulk' \| 'source' \| 'document' \| 'csv'` | `'bulk'` (or `'csv'`) | Output file format (`bulk`, `source`, `document`, or `csv`) |
+| `target.file.fields` | `string[] \| object` | auto-deduced | Field paths or `{ Header: path }` map for CSV export |
+| `target.file.arraySeparator` | `string` | `','` | Separator used to join array elements in CSV cells |
+| `target.file.delimiter` | `string` | `','` | CSV column delimiter character |
+| `target.file.includeHeaders` | `boolean` | `true` | Write CSV header row at the top of the file |
 
-> 📖 **Full Configuration Guide:** See [docs/CONFIGURATION.md](file:///home/gaurang/projects/elasticsearch-document-transfer/docs/CONFIGURATION.md) for deep-dive explanations of all parameters and file formats.
+> 📖 **Full Configuration Guide:** See [docs/CONFIGURATION.md](./docs/CONFIGURATION.md) for deep-dive explanations of all parameters and file formats.
 
 ---
 

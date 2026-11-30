@@ -8,7 +8,7 @@ This document provides a complete guide for all configuration options supported 
 * [Source Options (`source`)](#source-options)
 * [Target Elasticsearch Options (`target.elasticsearch`)](#target-elasticsearch-options)
 * [Target File Options (`target.file`)](#target-file-options)
-  * [File Formats Explained (`bulk` vs `source` vs `document`)](#file-formats-explained)
+  * [File Formats Explained (`bulk` vs `source` vs `document` vs `csv`)](#file-formats-explained)
 * [Transform Hooks (`transform`)](#transform-hooks)
 * [Rules of Thumb: Performance Tuning](#rules-of-thumb-performance-tuning)
 
